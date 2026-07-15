@@ -29,6 +29,16 @@
 //     never used any C++ global constructors in the first place). Now
 //     genuinely needed: std::cout hung with zero output because libstdc++'s
 //     static std::ios_base::Init object was never constructed without this.
+//
+//  Jul/15/2026, by Claude:
+//     argv is now built from a fixed-size array + running argc, so more
+//     GAP command-line flags can be added as build-time overrides without
+//     touching command_line.h. -g <FAKE_SCALE> is always present (same as
+//     before, still defaults to 10). -n <FAKE_TRIALS> and -i <FAKE_ITERS>
+//     are each only added if their macro is actually -D'd on the make
+//     command line (see Makefile); if you don't pass them, they're simply
+//     never #define'd, so the #ifdef blocks are skipped and argv comes out
+//     byte-for-byte the same as before this change ("kernel" "-g" "10").
 // -----------------------------------------------------------------------------
 //  License information:
 //
@@ -128,8 +138,20 @@ extern "C" void crt0(void)
 
     run_init_array();
 
-    char *argv[] = { (char *) "kernel", (char *) "-g", (char *) STR(FAKE_SCALE) };
-    main(3, argv);
+    char *argv[16];
+    int argc = 0;
+    argv[argc++] = (char *) "kernel";
+    argv[argc++] = (char *) "-g";
+    argv[argc++] = (char *) STR(FAKE_SCALE);
+#ifdef FAKE_TRIALS
+    argv[argc++] = (char *) "-n";
+    argv[argc++] = (char *) STR(FAKE_TRIALS);
+#endif
+#ifdef FAKE_ITERS
+    argv[argc++] = (char *) "-i";
+    argv[argc++] = (char *) STR(FAKE_ITERS);
+#endif
+    main(argc, argv);
 
 #if SET_STACK_POINTER
     // Now, we must restore the stack pointer of the boot loader

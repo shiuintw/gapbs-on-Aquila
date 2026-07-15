@@ -67,13 +67,13 @@
 // =============================================================================
 */
 
-__stack_size = 0x2000;
-__heap_size  = 0x80000;
+__stack_size = 0x50000;
+__heap_size  = 0x4000000;
 
 MEMORY
 {
     code_ram   (rx!rw) : ORIGIN = 0x80001000, LENGTH = 0x100000
-    data_ram   (rw!x)  : ORIGIN = 0x80101000, LENGTH = 0x100000
+    data_ram   (rw!x)  : ORIGIN = 0x80101000, LENGTH = 0x4100000
 }
 
 ENTRY(crt0)

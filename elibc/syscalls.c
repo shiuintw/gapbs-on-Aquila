@@ -33,6 +33,14 @@
 //     actually define; _gettimeofday was never defined at all, so it
 //     needed its own implementation). Ported from elibc/time.c's clock(),
 //     which already reads the mcycle/mcycleh CSR pair the same way.
+//
+//  Jul/15/2026, by Claude:
+//     _sbrk() now prints how many bytes of __heap_size were actually used
+//     right before it fails, instead of silently returning -1. bc.elf at
+//     -g 14 still exited (uncaught bad_alloc) even after __heap_size was
+//     raised to 2MB, which is a lot more than a 16K-vertex graph should
+//     plausibly need -- this is to find out the real number instead of
+//     continuing to guess link.ld sizes.
 // -----------------------------------------------------------------------------
 //  License information:
 //
@@ -159,13 +167,19 @@ void *_sbrk(int incr)
 {
     static unsigned char *heap_end = 0;
     unsigned char *prev_heap_end;
+    unsigned char *heap_limit;
 
     if (heap_end == 0)
         heap_end = (unsigned char *) &__heap_start;
     prev_heap_end = heap_end;
-    if (heap_end + incr >
-        (unsigned char *) &__heap_start + (unsigned long) &__heap_size)
+    heap_limit = (unsigned char *) &__heap_start + (unsigned long) &__heap_size;
+    if (heap_end + incr > heap_limit)
+    {
+        printf("_sbrk: heap exhausted -- used %u of %u bytes, requested %d more\n",
+               (unsigned int) (heap_end - (unsigned char *) &__heap_start),
+               (unsigned int) (unsigned long) &__heap_size, incr);
         return (void *) -1;  // heap exhausted
+    }
     heap_end += incr;
     return (void *) prev_heap_end;
 }

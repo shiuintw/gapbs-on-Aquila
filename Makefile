@@ -46,6 +46,17 @@ FAKE_SCALE ?= 10
 
 CXX_FLAGS = -Wall -O3 -fno-builtin $(RISCV_ABI) -mstrict-align -fno-inline-small-functions -fno-exceptions -fno-rtti -DFAKE_SCALE=$(FAKE_SCALE)
 
+# Jul/15/2026, by Claude: -n <trials> / -i <iters> are opt-in build-time
+# overrides, same mechanism as FAKE_SCALE above (see elibc/crt0.c). Only
+# defined (and only appended to argv at runtime) if you actually pass them,
+# e.g.: make bc.elf FAKE_TRIALS=5 FAKE_ITERS=3
+ifdef FAKE_TRIALS
+CXX_FLAGS += -DFAKE_TRIALS=$(FAKE_TRIALS)
+endif
+ifdef FAKE_ITERS
+CXX_FLAGS += -DFAKE_ITERS=$(FAKE_ITERS)
+endif
+
 XCFLAGS =
 
 # Jul/15/2026, by Claude: -Map=... must go through -Wl, now that $(CXX) is
