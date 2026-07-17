@@ -7,6 +7,47 @@ This is the reference implementation for the [GAP](http://gap.cs.berkeley.edu/) 
 
 The GAP Benchmark Suite is intended to help graph processing research by standardizing evaluations. Fewer differences between graph processing evaluations will make it easier to compare different research efforts and quantify improvements. The benchmark not only specifies graph kernels, input graphs, and evaluation methodologies, but it also provides an optimized baseline implementation (this repo). These baseline implementations are representative of state-of-the-art performance, and thus new contributions should outperform them to demonstrate an improvement.
 
+
+Aquila Port (Bare-Metal)
+------------------------
+
+This fork ports GAPBS to run bare-metal on [Aquila](https://github.com/eisl-nctu/aquila) (a RISC-V FPGA processor from NYCU's EISL lab) — no OS, no real command line. The upstream kernel source under `src/` is untouched; all changes are confined to the startup path, the syscall layer, the linker script, and the Makefile.
+
+This port was built with Claude (Claude Code / vibe coding) as a pair-programming assistant: Claude proposed the changes, wrote the code, and explained the reasoning, but every version was flashed to real FPGA hardware and verified by me before being trusted, and I had to go back and fix a few things Claude itself broke along the way (see the revision logs in each file for details).
+
+**Main changes:**
++ `elibc/crt0.c` — custom entry point: sets up the stack pointer, runs `.init_array` (needed for libstdc++'s global constructors, e.g. `std::cout`, to initialize), and builds a fake `argv[]` for the GAP kernels' `getopt()` parsing. Since there's no real command line on the board, `-g` (graph scale), `-n` (trials), and `-i` (iterations) are instead baked in at compile time via macros — see "Building" below.
++ `elibc/syscalls.c` — the minimal newlib syscall stubs (`_write`/`_read`/`_sbrk`/`_gettimeofday`/`_exit`, etc.), routing I/O through the board's UART; `_sbrk` is a simple bump allocator backing the heap; also adds `__dso_handle` for libstdc++'s static destructors.
++ `link.ld` — Aquila's memory layout, `.init_array`/`.fini_array` sections (required for C++ global constructors), and configurable stack/heap sizes.
++ `Makefile` — cross-compiles with `riscv32-unknown-elf-g++`, and wraps `-lelibc` in `--whole-archive` to stop symbols like `_write`/`_gettimeofday` from being resolved by libgloss's built-in semihosting stubs instead (those assume a host is listening on the other end of the `ecall`, which hangs silently with no output on real hardware).
++ `src/hello.cc` — a new, small bring-up/regression test covering `printf`/`getopt`/`std::string`/`std::vector`/`std::cout`, used to quickly sanity-check the toolchain without reflashing an entire ~1.3MB kernel binary.
+
+The original `malloc`/`operator new`/etc. in `elibc/stdlib.c`/`.h` are currently **dead code, not compiled in** — left in place in case a minimal build that doesn't depend on newlib is wanted again later.
+
+**Building:**
+
+```sh
+# Point RISCV at your toolchain root first
+export RISCV=/opt/riscv
+
+# Build all kernels (defaults to -g 10, 16 trials)
+make
+
+# Build a single kernel, overriding GAP's command-line args at compile time
+make bc.elf FAKE_SCALE=12 FAKE_TRIALS=5 FAKE_ITERS=3
+
+# Clean all build artifacts
+make clean
+```
+
+`FAKE_SCALE`/`FAKE_TRIALS`/`FAKE_ITERS` map to GAP's own `-g`/`-n`/`-i`. `FAKE_TRIALS` and `FAKE_ITERS` are left out of `argv` entirely if not set, so the kernel falls back to its own built-in defaults. The other GAP flags (`-u`/`-k`/`-m`/`-r`, etc.) don't have compile-time overrides yet.
+
+**Known limitations:**
++ No real command line — all arguments are baked into `argv[]` at compile time, so changing them requires a rebuild.
++ No filesystem, so `-f` (load graph from file) is not supported.
++ The heap is a non-reclaiming bump allocator; `free()`/`delete` don't actually return memory for the next `_sbrk()` call (though newlib's malloc keeps its own free list, so memory can still be reused within a single run).
+
+
 Kernels Included
 ----------------
 + Breadth-First Search (BFS) - direction optimizing
