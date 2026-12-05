@@ -14,3 +14,6 @@ benchmark/out/*.out
 benchmark/graphs/*.sg
 benchmark/graphs/*.wsg
 benchmark/graphs/raw/*
+
+# Aquila build output (make clean removes it)
+build/

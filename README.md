@@ -27,20 +27,32 @@ The original `malloc`/`operator new`/etc. in `elibc/stdlib.c`/`.h` are currently
 **Building:**
 
 ```sh
-# Point RISCV at your toolchain root first
-export RISCV=/opt/riscv
+# Point RISCV at your toolchain root first; the Makefile runs $(RISCV)/bin/riscv32-unknown-elf-*
+export RISCV=/path/to/riscv-toolchain
 
-# Build all kernels (defaults to -g 10, 16 trials)
+# Build all eight kernels (defaults to -g 10 and each kernel's own trial count)
 make
 
 # Build a single kernel, overriding GAP's command-line args at compile time
-make bc.elf FAKE_SCALE=12 FAKE_TRIALS=5 FAKE_ITERS=3
+make bc FAKE_SCALE=12 FAKE_TRIALS=5 FAKE_ITERS=3
 
-# Clean all build artifacts
+# Remove build/
 make clean
 ```
 
+Every kernel produces exactly three files:
+
+```
+build/<kernel>/<kernel>.elf   build/<kernel>/<kernel>.map   build/<kernel>/<kernel>.objdump
+```
+
+Kernels: `bc bfs cc cc_sv pr pr_spmv sssp tc` (`converter` is a graph-file tool, not a kernel, and needs a filesystem). Objects and `libelibc.a` are compiled into `build/obj/<kernel>/` and deleted once the ELF is linked, and a kernel is always rebuilt from scratch: the `FAKE_*` values are compiled into `crt0.o`, so reusing an object from an earlier build could silently keep the earlier arguments.
+
 `FAKE_SCALE`/`FAKE_TRIALS`/`FAKE_ITERS` map to GAP's own `-g`/`-n`/`-i`. `FAKE_TRIALS` and `FAKE_ITERS` are left out of `argv` entirely if not set, so the kernel falls back to its own built-in defaults. The other GAP flags (`-u`/`-k`/`-m`/`-r`, etc.) don't have compile-time overrides yet.
+
+**Toolchain:** a `riscv32-unknown-elf` GCC with soft-float (`ilp32`) newlib and libstdc++. The Makefile asks the compiler where its `rv32im/ilp32` libraries are, so a multilib toolchain and one built for `rv32im` alone both work; it stops with an error if `$(RISCV)` holds neither. Developed with GCC 15.1.0; 14.2.0 also builds.
+
+**Reproducibility:** an ELF is fully determined by the commit, the compiler version and the `FAKE_*` values: the same three give a byte-identical ELF wherever the repository is checked out. Record the compiler (`readelf -p .comment <elf>`) with any result.
 
 **Known limitations:**
 + No real command line — all arguments are baked into `argv[]` at compile time, so changing them requires a rebuild.

@@ -10,19 +10,22 @@ AR  = $(CCPATH)/$(CROSS)-ar
 OD  = $(CCPATH)/$(CROSS)-objdump
 SP  = $(CCPATH)/$(CROSS)-strip
 
-GCCVERSION = $(shell $(CXX) -dumpfullversion)
-
-# Jul/15/2026, by Claude: $(CXX)'s automatic multilib selection does not
-# find the soft-float (ilp32) build of libc.a/libgcc.a/libstdc++.a for our
-# exact -march string on this toolchain -- it falls back to a hardware-float
-# default and the link fails ("can't link double-float modules with
-# soft-float modules"). rv32im/ilp32 is the multilib directory that actually
-# matches our ABI (confirmed working via a manual link test of bc.cc against
-# real newlib+libstdc++). Adjust MULTILIB_DIR if your toolchain names this
-# directory differently.
-MULTILIB_DIR = rv32im/ilp32
-MULTILIB_LDFLAGS = -L$(RISCV)/lib/gcc/$(CROSS)/$(GCCVERSION)/$(MULTILIB_DIR) \
-                   -L$(RISCV)/$(CROSS)/lib/$(MULTILIB_DIR)
+# The soft-float (ilp32) libgcc.a and libc.a/libstdc++.a. $(CXX)'s own
+# multilib selection matches the -march string exactly, finds no variant for
+# rv32ima_zicsr_zifencei, and falls back to the toolchain's default -- which
+# on an rv32imad toolchain is hard-float, so the link fails ("can't link
+# double-float modules with soft-float modules"). Ask about plain
+# rv32im/ilp32 instead: soft-float, and every instruction in it is in rv32ima.
+# This finds .../rv32im/ilp32 on a multilib toolchain and the base
+# directories on one built for rv32im alone, so nothing needs editing when
+# the toolchain or its version changes.
+LIB_ABI     = -march=rv32im -mabi=ilp32
+GCC_LIB_DIR = $(abspath $(dir $(shell $(CXX) $(LIB_ABI) -print-libgcc-file-name)))
+LIBC_DIR    = $(abspath $(dir $(shell $(CXX) $(LIB_ABI) -print-file-name=libc.a)))
+ifneq ($(words $(wildcard $(GCC_LIB_DIR)/libgcc.a $(LIBC_DIR)/libc.a)),2)
+$(error no soft-float libgcc.a/libc.a for $(LIB_ABI) under RISCV=$(RISCV) -- is $(CXX) a riscv32 cross compiler?)
+endif
+MULTILIB_LDFLAGS = -L$(GCC_LIB_DIR) -L$(LIBC_DIR)
 
 # elibc
 # Jul/15/2026, by Claude: LIBC_OBJS trimmed to crt0/uart/syscalls. stdio.o/
@@ -34,14 +37,14 @@ MULTILIB_LDFLAGS = -L$(RISCV)/lib/gcc/$(CROSS)/$(GCCVERSION)/$(MULTILIB_DIR) \
 # (unused) rather than deleted, in case a minimal elibc-only build is
 # wanted again later.
 LIBC = elibc
-LIBC_OBJS = $(LIBC)/crt0.o $(LIBC)/uart.o $(LIBC)/syscalls.o
+LIBC_SRC = $(LIBC)/crt0.c $(LIBC)/uart.c $(LIBC)/syscalls.c
 
 # ======================================================================
 # flags
 
 # There is no real command line on this board (see elibc/crt0.c), so the
 # GAP kernels' -g <scale> flag is baked in at build time instead. Override
-# per build, e.g.: make bc.elf FAKE_SCALE=12
+# per build, e.g.: make bc FAKE_SCALE=12
 FAKE_SCALE ?= 10
 
 CXX_FLAGS = -Wall -O3 -fno-builtin $(RISCV_ABI) -mstrict-align -fno-inline-small-functions -fno-exceptions -fno-rtti -DFAKE_SCALE=$(FAKE_SCALE)
@@ -49,7 +52,7 @@ CXX_FLAGS = -Wall -O3 -fno-builtin $(RISCV_ABI) -mstrict-align -fno-inline-small
 # Jul/15/2026, by Claude: -n <trials> / -i <iters> are opt-in build-time
 # overrides, same mechanism as FAKE_SCALE above (see elibc/crt0.c). Only
 # defined (and only appended to argv at runtime) if you actually pass them,
-# e.g.: make bc.elf FAKE_TRIALS=5 FAKE_ITERS=3
+# e.g.: make bc FAKE_TRIALS=5 FAKE_ITERS=3
 ifdef FAKE_TRIALS
 CXX_FLAGS += -DFAKE_TRIALS=$(FAKE_TRIALS)
 endif
@@ -59,27 +62,32 @@ endif
 
 XCFLAGS =
 
-# Jul/15/2026, by Claude: -Map=... must go through -Wl, now that $(CXX) is
-# the linker driver (see the %.elf rule) instead of raw ld.
-LDFLAGS = -Wl,-Map=$*.map
-
-OCFLAGS = -O binary
-
-ODFLAGS = -d
 
 # ======================================================================
 # rules
-KERNELS = bc.elf bfs.elf cc.elf cc_sv.elf pr.elf pr_spmv.elf sssp.elf tc.elf
-SUITE = $(KERNELS) # w/o converter
+#
+#   make                 build every kernel
+#   make <kernel>        build one, e.g. `make bc FAKE_SCALE=14 FAKE_TRIALS=10 FAKE_ITERS=10`
+#   make clean           remove build/
+#
+# Each kernel <k> produces exactly three files:
+#     build/<k>/<k>.elf   build/<k>/<k>.map   build/<k>/<k>.objdump
+# Objects and libelibc.a go to build/obj/<k>/ and are deleted once <k>.elf is
+# linked. A kernel is always rebuilt from scratch: FAKE_SCALE/TRIALS/ITERS are
+# compiled into crt0.o and make cannot see a changed variable, so reusing any
+# object could silently keep the previous run's argv.
+KERNELS = bc bfs cc cc_sv pr pr_spmv sssp tc   # converter is a file tool, not a kernel
 
-.PHONY: all
-all: $(SUITE)
+.PHONY: all clean FORCE $(KERNELS)
+all: $(KERNELS)
 
-# Jul/15/2026, by Claude: link with $(CXX) instead of raw $(LD). g++ as the
-# linker driver auto-selects the right multilib directory (once pointed at
-# it via MULTILIB_LDFLAGS) and auto-adds -lstdc++/-lc/-lgcc in the correct
-# order. -nostartfiles skips g++'s own default startup object -- we keep
-# our own entry point via elibc/crt0.o and link.ld's ENTRY(crt0).
+clean:
+	rm -rf build
+
+# Link with $(CXX) rather than raw $(LD): g++ as the linker driver adds
+# -lstdc++/-lc/-lgcc in the correct order (from the directories in
+# MULTILIB_LDFLAGS). -nostartfiles skips g++'s own startup object; the entry
+# point is elibc/crt0.c via link.ld's ENTRY(crt0).
 #
 # Jul/15/2026, by Claude: --whole-archive/--no-whole-archive around -lelibc.
 # Root cause of the silent runtime hang: ld resolves archive members in
@@ -95,27 +103,28 @@ all: $(SUITE)
 # elsewhere. Confirmed via nm/objdump: without this flag, _write resolved
 # to libgloss's `li a7,64; ecall` stub; with it, it resolves to our own
 # outbyte()-based implementation.
-%.elf: %.o libelibc.a
-	$(CXX) $(CXX_FLAGS) -nostartfiles $(LDFLAGS) $(MULTILIB_LDFLAGS) -Wl,-Tlink.ld $< -L. -Wl,--whole-archive -lelibc -Wl,--no-whole-archive -o $@
-	$(OD) $(ODFLAGS) $@ > $*.objdump
-	$(SP) -g $@
+#
+# $(1) = kernel name
+define KERNEL_RULES
+$(1): build/$(1)/$(1).elf
 
-%.o: src/%.cc src/*.h
-	$(CXX) $(CXX_FLAGS) -c $< -o $@
+build/$(1)/$(1).elf: FORCE
+	@rm -rf build/obj/$(1)
+	@mkdir -p build/obj/$(1) build/$(1)
+	$$(CXX) $$(CXX_FLAGS) -c src/$(1).cc -o build/obj/$(1)/$(1).o
+	$$(foreach s,$$(LIBC_SRC),$$(CXX) $$(CXX_FLAGS) -c $$(s) -o build/obj/$(1)/$$(notdir $$(s:.c=.o)) &&) true
+	$$(AR) r build/obj/$(1)/libelibc.a $$(addprefix build/obj/$(1)/,$$(notdir $$(LIBC_SRC:.c=.o)))
+	$$(CXX) $$(CXX_FLAGS) -nostartfiles -Wl,-Map=build/$(1)/$(1).map $$(MULTILIB_LDFLAGS) -Wl,-Tlink.ld build/obj/$(1)/$(1).o -Lbuild/obj/$(1) -Wl,--whole-archive -lelibc -Wl,--no-whole-archive -o $$@
+	$$(OD) -d $$@ > build/$(1)/$(1).objdump
+	$$(SP) -g $$@
+	rm -rf build/obj/$(1)
+	-@rmdir build/obj 2>/dev/null || true
+endef
 
-%.o: %.c
-	$(CXX) $(CXX_FLAGS) -c $< -o $@
-
-libelibc.a : $(LIBC_OBJS)
-	$(AR) r libelibc.a $(LIBC_OBJS)
-	rm $^
+$(foreach k,$(KERNELS),$(eval $(call KERNEL_RULES,$(k))))
 
 # Testing
 # include test/test.mk
 
 # Benchmark Automation
 # include benchmark/bench.mk
-
-.PHONY: clean
-clean:
-	rm -f $(SUITE) test/out/* *.elf *.objdump *.map libelibc.a
